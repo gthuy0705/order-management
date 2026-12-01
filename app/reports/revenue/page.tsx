@@ -32,7 +32,7 @@ export default function RevenuePage({ searchParams }: PageProps<"/reports/revenu
     <>
       <div className="page-head">
         <h1>Báo cáo doanh thu theo ngày</h1>
-        <p className="muted">Chỉ tính đơn đã giao, nhóm theo ngày tạo đơn (giờ Việt Nam).</p>
+        <p className="muted">Chỉ tính đơn đã giao, nhóm theo ngày giao hàng (giờ Việt Nam).</p>
       </div>
       <Suspense fallback={<p className="muted">Đang tải…</p>}>
         <RevenueContent searchParams={searchParams} />

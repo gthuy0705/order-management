@@ -28,6 +28,8 @@ model Order {
   unitPrice      Decimal     @map("unit_price") @db.Decimal(18, 2)
   amount         Decimal     @db.Decimal(18, 2)
   status         OrderStatus @default(NEW)
+  // Set once, when the order becomes DELIVERED; the revenue report groups by it.
+  deliveredAt    DateTime?   @map("delivered_at") @db.Timestamptz(3)
   // Bumped on every write; a client must send back the version it saw, so an
   // edit made on stale data is refused instead of silently overwriting.
   version        Int         @default(1)
@@ -43,6 +45,8 @@ model Order {
   // Keyset pagination orders by (created_at, id), with or without a status filter.
   @@index([status, createdAt, id])
   @@index([createdAt, id])
+  // Revenue report: delivered orders filtered by delivery time.
+  @@index([status, deliveredAt])
   @@map("orders")
 }
 

@@ -99,7 +99,7 @@ curl $B/health
 - Khách hàng và mặt hàng là **text tự do** (1–200 ký tự), không có bảng danh mục riêng. Mỗi đơn một mặt hàng.
 - Tiền là **VND**, lưu `Decimal(18,2)`; đơn giá tối đa 2 chữ số thập phân. Số lượng là số nguyên `1 … 2 147 483 647`; thành tiền vượt quá `Decimal(18,2)` bị từ chối (400) thay vì lỗi DB.
 - Sửa đơn = gửi lại **đủ 4 field** kèm `version` đang thấy; không hỗ trợ sửa từng phần. Lưu mà không đổi gì thì không tăng version và không ghi lịch sử.
-- "Ngày" trong báo cáo và hiển thị là **giờ Việt Nam (UTC+7)**; DB lưu UTC. Báo cáo nhóm theo **ngày tạo đơn**, không phải ngày giao.
+- "Ngày" trong báo cáo và hiển thị là **giờ Việt Nam (UTC+7)**; DB lưu UTC. Báo cáo nhóm theo **ngày giao hàng** (lúc đơn chuyển sang Đã giao, cột `delivered_at`), không phải ngày tạo.
 - Ngày không có đơn đã giao **không hiện dòng** trong báo cáo. Khoảng báo cáo tối đa 366 ngày; mặc định 30 ngày gần nhất tính tới hôm nay.
 - Đơn đã chốt (Đã giao / Đã hủy) **không được sửa, đổi trạng thái hay xóa**. Chỉ đơn `NEW` xóa được, và xóa là **xóa mềm**: đơn biến mất khỏi danh sách/API (404) nhưng bản ghi và lịch sử vẫn còn trong DB.
 - **Không có đăng nhập** (đề không yêu cầu): ai mở được app/API đều có toàn quyền, nên app chỉ nên chạy trong mạng nội bộ hoặc sau một lớp xác thực ở reverse proxy. Vì vậy lịch sử thay đổi ghi **cái gì và lúc nào**, không ghi **ai**.
@@ -115,17 +115,17 @@ curl $B/health
   Có integration test chạy đồng thời cho cả hai trường hợp, và e2e mở hai tab.
 - **Lịch sử thay đổi (audit trail):** bảng `order_events` ghi thay đổi gì, lúc nào (`CREATED` kèm ảnh chụp dữ liệu, `UPDATED` kèm `{field: {from, to}}`, `STATUS_CHANGED`, `DELETED`), **trong cùng transaction** với thay đổi nên không thể có thay đổi mà thiếu lịch sử. Bảng chỉ cho ghi thêm: trigger Postgres chặn `UPDATE`/`DELETE`.
 - **Idempotency:** `POST /api/orders` nhận `Idempotency-Key`, lưu vào cột `UNIQUE`. Hai request trùng key chạy đồng thời thì unique index chỉ cho một bản ghi, request còn lại đọc và trả đúng đơn đó. Form tạo đơn tự sinh key ở client cho mỗi lần mở form, tạo lúc bấm lưu chứ không lúc render, để key không bị nhúng vào HTML tĩnh dùng chung cho mọi người.
-- **Phân trang keyset** theo `(created_at, id)` giảm dần, cursor mờ (base64url): ổn định khi có đơn mới chen vào, trang thứ 1000 nhanh như trang 1 (không `OFFSET`). Có index `(status, created_at, id)` và `(created_at, id)`.
+- **Phân trang keyset** theo `(created_at, id)` giảm dần, cursor mờ (base64url): ổn định khi có đơn mới chen vào, trang thứ 1000 nhanh như trang 1 (không `OFFSET`). Có index `(status, created_at, id)` và `(created_at, id)`; báo cáo dùng index `(status, delivered_at)`.
 - **Bảng `TRANSITIONS`** ([lib/orders/transitions.ts](lib/orders/transitions.ts)) mô tả máy trạng thái bằng dữ liệu; "đã chốt" = trạng thái không có cạnh đi ra.
 - **Decimal cho tiền:** đơn giá đi từ string → `Prisma.Decimal`, không qua float; JSON trả tiền dạng string; tổng báo cáo cộng bằng Decimal, SQL ép `SUM(amount)::text`. Giao diện định dạng tiền bằng thao tác chuỗi ([lib/format.ts](lib/format.ts)).
-- **DB là lớp phòng thủ thứ hai:** CHECK constraint `quantity > 0`, `unit_price > 0`, `version > 0` (migration viết tay), nên kể cả ghi vòng qua service cũng bị Postgres từ chối.
+- **DB là lớp phòng thủ thứ hai:** CHECK constraint `quantity > 0`, `unit_price > 0`, `version > 0`, `delivered_at` có giá trị khi và chỉ khi `status = DELIVERED` (migration viết tay), nên kể cả ghi vòng qua service cũng bị Postgres từ chối.
 - **Lỗi map một chỗ** ([lib/http.ts](lib/http.ts)): `ZodError` 400, `NotFoundError` 404, `ConflictError` 409, `InvalidTransitionError`/`OrderLockedError` 422, còn lại 500 không lộ chi tiết.
 - **Quan sát được (observability):**
   - log có cấu trúc, mỗi dòng một JSON ([lib/log.ts](lib/log.ts));
   - [proxy.ts](proxy.ts) gắn `x-request-id` cho mọi request (giữ id từ upstream nếu an toàn), trả về trong header và trong body lỗi 500;
   - lỗi ở trang / Server Action được ghi bởi `onRequestError` ([instrumentation.ts](instrumentation.ts)) kèm `digest`, và trang lỗi hiển thị đúng `digest` đó cho người dùng gửi cho hỗ trợ;
   - `/api/health` kiểm tra DB cho load balancer.
-- **Timezone** ([lib/time.ts](lib/time.ts)): Việt Nam không có giờ mùa hè nên dùng offset cố định +7, không cần thư viện. Báo cáo lọc theo khoảng UTC nửa mở `[00:00 VN ngày from, 00:00 VN ngày sau to)` trên cột gốc (dùng được index), rồi nhóm theo `created_at AT TIME ZONE 'Asia/Ho_Chi_Minh'`. Có test cho biên 00:30 và 23:59:59 giờ VN.
+- **Timezone** ([lib/time.ts](lib/time.ts)): Việt Nam không có giờ mùa hè nên dùng offset cố định +7, không cần thư viện. Báo cáo lọc theo khoảng UTC nửa mở `[00:00 VN ngày from, 00:00 VN ngày sau to)` trên cột gốc (dùng được index), rồi nhóm theo `delivered_at AT TIME ZONE 'Asia/Ho_Chi_Minh'`. Có test cho biên 00:30 và 23:59:59 giờ VN.
 
 ## Rủi ro đã chấp nhận
 
@@ -136,7 +136,7 @@ curl $B/health
 
 ## Hướng mở rộng khi dữ liệu lớn
 
-Báo cáo hiện quét bảng `orders` theo index `(status, created_at, id)`. Khi dữ liệu lớn có thể thêm bảng tổng hợp `daily_revenue(day, orders, revenue)`, cập nhật **trong cùng transaction** với lệnh đổi trạng thái sang `DELIVERED`. Cách này an toàn vì một đơn chỉ vào báo cáo đúng một lần (chỉ có cạnh `NEW → DELIVERED`) và không thay đổi sau đó (đơn đã giao bị khóa), nên không bao giờ phải trừ ngược.
+Báo cáo hiện quét bảng `orders` theo index `(status, delivered_at)`. Khi dữ liệu lớn có thể thêm bảng tổng hợp `daily_revenue(day, orders, revenue)`, cập nhật **trong cùng transaction** với lệnh đổi trạng thái sang `DELIVERED`. Cách này an toàn vì một đơn chỉ vào báo cáo đúng một lần (chỉ có cạnh `NEW → DELIVERED`) và không thay đổi sau đó (đơn đã giao bị khóa), nên không bao giờ phải trừ ngược.
 
 ## Chưa làm / có thể cải thiện
 

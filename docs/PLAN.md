@@ -288,3 +288,16 @@ Ngoài đề gốc: người dùng **yêu cầu rõ** làm toàn bộ mục P1 +
 - [x] *[ghi chú quy trình]* Phase này viết code service trước rồi test ngay sau (không đi đúng "đỏ trước" của quy trình TDD); mọi hành vi mới đều có test.
 
 **Tiêu chí xong:** `npm run check` xanh (chạy 3 lần), `npm run e2e` xanh, ảnh chụp cập nhật, README/CLAUDE.md khớp code.
+
+---
+
+## Phase 10 — Báo cáo doanh thu theo ngày giao (2026-12-01)
+
+Người dùng **yêu cầu rõ** đổi yêu cầu số 4: doanh thu tính theo **ngày giao hàng**, không theo ngày tạo đơn. Làm trên nhánh `feat/revenue-by-delivery-date`. Kế hoạch chi tiết: `docs/superpowers/plans/2026-12-01-revenue-by-delivery-date.md`.
+
+- [x] Cột `orders.delivered_at` (timestamptz) + index `(status, delivered_at)`; `changeStatus` ghi khi chuyển sang `DELIVERED`, trong cùng transaction.
+- [x] Migration `order_delivered_at`: backfill đơn đã giao từ event `STATUS_CHANGED → DELIVERED` sớm nhất (không có event thì lấy `updated_at`), rồi thêm CHECK `orders_delivered_at_matches_status`.
+- [x] `revenueByDay` lọc và nhóm theo `delivered_at` (giờ VN); shape API không đổi. Test: đơn tạo 10/11, giao 18/11 chỉ nằm ở dòng 18/11; các test biên 00:30 / 23:59:59 chuyển sang ngày giao.
+- [x] Seed có ngày giao khác ngày tạo; trang báo cáo, README, CLAUDE.md cập nhật.
+
+**Tiêu chí xong:** `npm run check` xanh, `npm run e2e` xanh, team-lead review PASS trước khi commit/push.
