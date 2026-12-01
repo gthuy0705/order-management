@@ -4,11 +4,16 @@ import { prisma } from "@/lib/db";
 import { changeStatus, createOrder } from "@/lib/orders/service";
 import { revenueByDay } from "@/lib/reports/revenue";
 
-type Status = "NEW" | "DELIVERED" | "CANCELLED";
+// Creates an order through the service, marks it delivered, then back-dates
+// the delivery. deliveredAt is server-controlled, so tests must set it directly
+// to place orders on a day.
+async function deliveredOn(deliveredAt: string, unitPrice: string) {
+  const order = await orderWithStatus(unitPrice, "DELIVERED");
+  await prisma.order.update({ where: { id: order.id }, data: { deliveredAt: new Date(deliveredAt) } });
+  return order;
+}
 
-// Creates an order through the service, then back-dates it. createdAt is
-// server-controlled, so tests must set it directly to place orders on a day.
-async function orderAt(createdAt: string, unitPrice: string, status: Status = "DELIVERED") {
+async function orderWithStatus(unitPrice: string, status: "NEW" | "DELIVERED" | "CANCELLED") {
   const { order } = await createOrder({
     customerName: "Khách",
     productName: "Hàng",
@@ -16,23 +21,36 @@ async function orderAt(createdAt: string, unitPrice: string, status: Status = "D
     unitPrice,
   });
   if (status !== "NEW") await changeStatus(order.id, { status });
-  await prisma.order.update({ where: { id: order.id }, data: { createdAt: new Date(createdAt) } });
   return order;
 }
 
 describe("revenueByDay", () => {
   it("chỉ tính đơn DELIVERED", async () => {
-    await orderAt("2026-11-18T03:00:00Z", "100", "DELIVERED");
-    await orderAt("2026-11-18T04:00:00Z", "200", "NEW");
-    await orderAt("2026-11-18T05:00:00Z", "400", "CANCELLED");
+    await deliveredOn("2026-11-18T03:00:00Z", "100");
+    await orderWithStatus("200", "NEW");
+    await orderWithStatus("400", "CANCELLED");
 
     const report = await revenueByDay({ from: "2026-11-18", to: "2026-11-18" });
 
     expect(report.rows).toEqual([{ day: "2026-11-18", orders: 1, revenue: "100.00" }]);
   });
 
+  it("nhóm theo ngày giao, không theo ngày tạo", async () => {
+    const order = await deliveredOn("2026-11-18T03:00:00Z", "100"); // giao 18/11 VN
+    await prisma.order.update({
+      where: { id: order.id },
+      data: { createdAt: new Date("2026-11-10T03:00:00Z") }, // tạo 10/11 VN
+    });
+
+    const byDelivery = await revenueByDay({ from: "2026-11-18", to: "2026-11-18" });
+    expect(byDelivery.rows).toEqual([{ day: "2026-11-18", orders: 1, revenue: "100.00" }]);
+
+    const byCreation = await revenueByDay({ from: "2026-11-10", to: "2026-11-10" });
+    expect(byCreation.rows).toEqual([]);
+  });
+
   it("00:30 giờ VN (17:30 UTC hôm trước) thuộc ngày VN hôm sau", async () => {
-    await orderAt("2026-11-17T17:30:00Z", "100");
+    await deliveredOn("2026-11-17T17:30:00Z", "100");
 
     const report = await revenueByDay({ from: "2026-11-17", to: "2026-11-18" });
 
@@ -40,7 +58,7 @@ describe("revenueByDay", () => {
   });
 
   it("23:59:59 giờ VN (16:59:59 UTC) vẫn thuộc ngày VN đó", async () => {
-    await orderAt("2026-11-17T16:59:59Z", "100");
+    await deliveredOn("2026-11-17T16:59:59Z", "100");
 
     const report = await revenueByDay({ from: "2026-11-17", to: "2026-11-18" });
 
@@ -48,10 +66,10 @@ describe("revenueByDay", () => {
   });
 
   it("lọc from/to bao gồm đúng cả hai biên", async () => {
-    await orderAt("2026-11-14T16:59:59Z", "1"); // 14/11 23:59:59 VN — ngoài
-    await orderAt("2026-11-14T17:00:00Z", "2"); // 15/11 00:00 VN — biên đầu
-    await orderAt("2026-11-17T16:59:59Z", "4"); // 17/11 23:59:59 VN — biên cuối
-    await orderAt("2026-11-17T17:00:00Z", "8"); // 18/11 00:00 VN — ngoài
+    await deliveredOn("2026-11-14T16:59:59Z", "1"); // 14/11 23:59:59 VN — ngoài
+    await deliveredOn("2026-11-14T17:00:00Z", "2"); // 15/11 00:00 VN — biên đầu
+    await deliveredOn("2026-11-17T16:59:59Z", "4"); // 17/11 23:59:59 VN — biên cuối
+    await deliveredOn("2026-11-17T17:00:00Z", "8"); // 18/11 00:00 VN — ngoài
 
     const report = await revenueByDay({ from: "2026-11-15", to: "2026-11-17" });
 
@@ -63,9 +81,9 @@ describe("revenueByDay", () => {
   });
 
   it("cộng dồn và tổng chính xác với số thập phân", async () => {
-    await orderAt("2026-11-16T03:00:00Z", "0.10");
-    await orderAt("2026-11-16T04:00:00Z", "0.20");
-    await orderAt("2026-11-17T03:00:00Z", "999999999999.99");
+    await deliveredOn("2026-11-16T03:00:00Z", "0.10");
+    await deliveredOn("2026-11-16T04:00:00Z", "0.20");
+    await deliveredOn("2026-11-17T03:00:00Z", "999999999999.99");
 
     const report = await revenueByDay({ from: "2026-11-16", to: "2026-11-17" });
 
@@ -77,8 +95,8 @@ describe("revenueByDay", () => {
   });
 
   it("bỏ qua đơn đã bị xóa mềm", async () => {
-    await orderAt("2026-11-18T03:00:00Z", "100");
-    const hidden = await orderAt("2026-11-18T04:00:00Z", "200");
+    await deliveredOn("2026-11-18T03:00:00Z", "100");
+    const hidden = await deliveredOn("2026-11-18T04:00:00Z", "200");
     // The service never deletes a DELIVERED order; set the flag directly to
     // prove the report would still exclude it.
     await prisma.order.update({ where: { id: hidden.id }, data: { deletedAt: new Date() } });

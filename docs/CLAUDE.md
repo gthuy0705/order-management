@@ -15,7 +15,7 @@ App nhỏ quản lý đơn hàng cho bài test tại nhà (hạn 48h). Người 
 1. **Đơn hàng** gồm: khách hàng, mặt hàng, số lượng, đơn giá, thành tiền. Mỗi đơn một mặt hàng.
 2. **Thành tiền = số lượng × đơn giá**, do **server** tự tính. Số lượng và đơn giá phải **> 0**.
 3. **Trạng thái:** đơn mới tạo luôn là `NEW` (Mới). Chỉ được chuyển `NEW → DELIVERED` (Đã giao) hoặc `NEW → CANCELLED` (Hủy). Đơn `DELIVERED`/`CANCELLED` **không được sửa, không được đổi trạng thái, không được xóa**.
-4. **Báo cáo doanh thu theo ngày:** mỗi ngày một dòng gồm số đơn và tổng thành tiền; **chỉ tính đơn DELIVERED**; nhóm theo **ngày tạo đơn** (giờ Việt Nam).
+4. **Báo cáo doanh thu theo ngày:** mỗi ngày một dòng gồm số đơn và tổng thành tiền; **chỉ tính đơn DELIVERED**; nhóm theo **ngày giao hàng** (thời điểm đơn chuyển sang `DELIVERED`, giờ Việt Nam).
 5. **Giao diện** chỉ cần đủ dùng.
 
 ## Stack (KHÔNG thêm dependency ngoài danh sách nếu chưa hỏi người dùng)
@@ -79,7 +79,7 @@ docs/screenshots/
   - `ConflictError` → 409
   - `InvalidTransitionError` / `OrderLockedError` → 422
   - lỗi khác → 500 (không lộ stack trace; log JSON qua `lib/log.ts`, trả `requestId`)
-- **DB là lớp phòng thủ thứ hai:** có CHECK constraint `quantity > 0`, `unit_price > 0`, `version > 0`.
+- **DB là lớp phòng thủ thứ hai:** có CHECK constraint `quantity > 0`, `unit_price > 0`, `version > 0`, và `delivered_at` có giá trị khi và chỉ khi `status = DELIVERED`.
 - **Seed** chỉ chạy trên DB đuôi `_dev`/`_test`/`_e2e` (`prisma/seed-guard.ts`); mọi script phá dữ liệu phải có guard tương tự.
 - **SQL thô** chỉ dùng tagged template `prisma.$queryRaw\`...\`` (tự tham số hóa). Cấm `$queryRawUnsafe`.
 - Tên biến/hàm/file: tiếng Anh. Thông báo lỗi hiển thị cho người dùng và nhãn UI: tiếng Việt.

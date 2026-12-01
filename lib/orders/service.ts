@@ -238,7 +238,11 @@ export async function changeStatus(id: string, input: unknown): Promise<OrderDTO
     const current = await loadForWrite(tx, id, version);
     if (!canTransition(current.status, to)) throw new InvalidTransitionError(current.status, to);
 
-    await conditionalUpdate(tx, current, { status: to });
+    // The delivery instant is what the revenue report groups by.
+    await conditionalUpdate(tx, current, {
+      status: to,
+      ...(to === "DELIVERED" && { deliveredAt: new Date() }),
+    });
     await recordEvent(tx, id, "STATUS_CHANGED", { fromStatus: current.status, toStatus: to });
     return toOrderDTO(await tx.order.findUniqueOrThrow({ where: { id } }));
   });

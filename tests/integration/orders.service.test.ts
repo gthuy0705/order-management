@@ -414,3 +414,36 @@ describe("CHECK constraint (lớp phòng thủ thứ hai)", () => {
     ).rejects.toThrow(/orders_(quantity|unit_price)_positive/);
   });
 });
+
+describe("delivered_at", () => {
+  it("NEW → DELIVERED ghi deliveredAt trong khoảng thời gian gọi", async () => {
+    const before = new Date();
+    const order = await create();
+    await changeStatus(order.id, { status: "DELIVERED" });
+
+    const row = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
+    expect(row.deliveredAt).not.toBeNull();
+    expect(row.deliveredAt!.getTime()).toBeGreaterThanOrEqual(before.getTime());
+    expect(row.deliveredAt!.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("NEW → CANCELLED và sửa đơn NEW: deliveredAt vẫn null", async () => {
+    const edited = await create();
+    await updateOrder(edited.id, { ...input, quantity: 2, version: edited.version });
+    await createWithStatus("CANCELLED");
+
+    const rows = await prisma.order.findMany();
+    expect(rows.map((row) => row.deliveredAt)).toEqual([null, null]);
+  });
+
+  it("DB từ chối DELIVERED thiếu delivered_at và NEW có delivered_at", async () => {
+    const order = await create();
+    // Bypasses the service on purpose to prove the DB rejects bad data alone.
+    await expect(
+      prisma.order.update({ where: { id: order.id }, data: { status: "DELIVERED" } }),
+    ).rejects.toThrow(/orders_delivered_at_matches_status/);
+    await expect(
+      prisma.order.update({ where: { id: order.id }, data: { deliveredAt: new Date() } }),
+    ).rejects.toThrow(/orders_delivered_at_matches_status/);
+  });
+});
